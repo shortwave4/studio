@@ -4,6 +4,30 @@ generate:
     - outputDir: ../../src/dataconnect-admin-generated
       package: "@dataconnect/admin-generated"
       packageJsonDir: ../..
+    - outputDir: ../../salam/src/dataconnect-admin-generated
+      package: "@dataconnect/admin-generated"
+      packageJsonDir: ../../salam
+    - outputDir: ../../functions/src/dataconnect-admin-generated
+      package: "@dataconnect/admin-generated"
+      packageJsonDir: ../../functions
+    - outputDir: ../../cs/src/dataconnect-admin-generated
+      package: "@dataconnect/admin-generated"
+      packageJsonDir: ../../cs
+    - outputDir: ../../connect/src/dataconnect-admin-generated
+      package: "@dataconnect/admin-generated"
+      packageJsonDir: ../../connect
+    - outputDir: ../../codecode_1/src/dataconnect-admin-generated
+      package: "@dataconnect/admin-generated"
+      packageJsonDir: ../../codecode_1
+    - outputDir: ../../codebase_1/src/dataconnect-admin-generated
+      package: "@dataconnect/admin-generated"
+      packageJsonDir: ../../codebase_1
+    - outputDir: ../../codebase/src/dataconnect-admin-generated
+      package: "@dataconnect/admin-generated"
+      packageJsonDir: ../../codebase
+    - outputDir: ../../aaa/src/dataconnect-admin-generated
+      package: "@dataconnect/admin-generated"
+      packageJsonDir: ../../aaa
   javascriptSdk:
     - outputDir: ../../src/dataconnect-generated
       package: "@dataconnect/generated"

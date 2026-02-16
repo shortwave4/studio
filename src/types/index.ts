@@ -1,9 +1,8 @@
 
-import type { GeoPoint } from 'firebase/firestore';
+import type { GeoPoint, Timestamp } from 'firebase/firestore';
 
 export type UserProfile = {
     id: string; 
-    userId?: string;
     name: string;
     email: string;
     phoneNumber?: string;
@@ -11,6 +10,8 @@ export type UserProfile = {
     coordinates?: GeoPoint | null;
     fcmTokens: string[];
     profilePictureUrl?: string;
+    createdAt?: Date;
+    lastActive?: Timestamp;
 };
 
 export type AffiliateProduct = {
@@ -21,4 +22,16 @@ export type AffiliateProduct = {
     imageUrl: string;
     affiliateLink: string;
     adminId: string;
+};
+
+export type ChatGroup = {
+    id: string;
+    name: string;
+    description?: string;
+    creatorId: string;
+    memberIds: string[];
+    groupPhotoUrl?: string;
+    lastMessageText?: string;
+    lastMessageTimestamp?: Timestamp;
+    timestamp?: Timestamp;
 };

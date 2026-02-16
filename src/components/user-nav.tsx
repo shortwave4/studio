@@ -1,7 +1,7 @@
 
 "use client";
 
-import { LogOut, Settings, User } from "lucide-react";
+import { LogOut, Settings } from "lucide-react";
 import { signOut } from "firebase/auth";
 import { useRouter } from "next/navigation";
 
@@ -17,6 +17,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { getInitials } from "@/lib/utils";
 
 export function UserNav() {
   const auth = useAuth();
@@ -24,29 +25,23 @@ export function UserNav() {
   const router = useRouter();
 
   const handleLogout = async () => {
+    // The complex logic for removing the FCM token on the client was removed.
+    // This was causing sign-out to fail intermittently. Token cleanup is now
+    // handled by the server when a notification fails to send to an invalid token.
+    // This new approach is more robust and ensures sign-out always works.
     await signOut(auth);
-    router.push("/");
   };
 
   if (!user) {
     return null;
   }
 
-  const getInitials = (name?: string | null) => {
-    if (!name) return "";
-    const nameParts = name.split(" ");
-    if (nameParts.length === 1 && nameParts[0].length > 1) {
-      return nameParts[0].substring(0, 2).toUpperCase();
-    }
-    return nameParts.map((part) => part[0]).join("").toUpperCase();
-  };
-
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button variant="ghost" className="relative h-8 w-8 rounded-full">
           <Avatar className="h-9 w-9">
-            <AvatarImage key={user.photoURL} src={user.photoURL ?? `https://picsum.photos/seed/${user.uid}/200`} alt={user.displayName ?? ""} />
+            <AvatarImage key={user.photoURL} src={user.photoURL ?? ''} alt={user.displayName ?? ""} />
             <AvatarFallback>{getInitials(user.displayName)}</AvatarFallback>
           </Avatar>
         </Button>
@@ -62,10 +57,6 @@ export function UserNav() {
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
         <DropdownMenuGroup>
-          <DropdownMenuItem onClick={() => router.push('/settings')}>
-            <User className="mr-2 h-4 w-4" />
-            <span>Profile</span>
-          </DropdownMenuItem>
           <DropdownMenuItem onClick={() => router.push('/settings')}>
             <Settings className="mr-2 h-4 w-4" />
             <span>Settings</span>

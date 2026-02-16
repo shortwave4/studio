@@ -1,66 +1,84 @@
-
-"use client";
+'use client';
 
 import { useState, useEffect } from "react";
-import { useUser, useAuth, useFirestore, requestPermission, updateDocumentNonBlocking } from "@/firebase";
+import { useUser, useAuth, useFirestore, updateDocumentNonBlocking, useDoc, useMemoFirebase } from "@/firebase";
+import { requestPermission } from '@/firebase/messaging';
 import { updateProfile } from "firebase/auth";
-import { doc, GeoPoint, updateDoc } from "firebase/firestore";
+import { doc, GeoPoint } from "firebase/firestore";
 import { useToast } from "@/hooks/use-toast";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Switch } from "@/components/ui/switch";
-import { BellRing, MapPin, Camera, Bell } from "lucide-react";
+import { BellRing, MapPin, Camera, Bell, CheckCircle2, XCircle, Loader2, AlertCircle, RefreshCw } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { ProfileImageCropper } from "@/components/profile-image-cropper";
 import { uploadToCloudinary } from "@/lib/cloudinary";
+import { useNotificationStatus } from "@/hooks/use-notification-status";
+import { cn } from "@/lib/utils";
+import { getInitials } from "@/lib/utils";
+import type { UserProfile } from "@/types";
+
+
+const StatusCheckItem = ({ label, checked }: { label: string; checked: boolean | null }) => (
+    <div className={cn("flex items-center gap-3", checked === false ? "text-destructive" : "text-muted-foreground")}>
+        {checked === true ? (
+            <CheckCircle2 className="h-5 w-5 text-green-600 shrink-0" />
+        ) : checked === false ? (
+            <XCircle className="h-5 w-5 shrink-0" />
+        ) : (
+            <Loader2 className="h-5 w-5 animate-spin shrink-0" />
+        )}
+        <span className="text-sm">{label}</span>
+    </div>
+);
+
 
 export default function SettingsPage() {
-  const { user } = useUser();
+  const { user: authUser, isUserLoading: isAuthLoading } = useUser();
   const auth = useAuth();
   const firestore = useFirestore();
   const { toast } = useToast();
 
+  const userProfileDocRef = useMemoFirebase(
+    () => (authUser ? doc(firestore, 'users', authUser.uid) : null),
+    [authUser, firestore]
+  );
+  const { data: userProfile, isLoading: isProfileLoading } = useDoc<UserProfile>(userProfileDocRef);
+
   const [name, setName] = useState("");
   const [bio, setBio] = useState("");
-  const [pushEnabled, setPushEnabled] = useState(false);
-  const [permissionDenied, setPermissionDenied] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isUpdatingLocation, setIsUpdatingLocation] = useState(false);
   const [isCropperOpen, setIsCropperOpen] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
+  const [isRequestingPermission, setIsRequestingPermission] = useState(false);
   
   const [avatarKey, setAvatarKey] = useState(Date.now());
+  
+  const {
+      isSupported,
+      serviceWorkerActive,
+      permissionGranted,
+      tokenInFirestore,
+      isLoading,
+      permission
+  } = useNotificationStatus();
 
+  const isUserLoading = isAuthLoading || isProfileLoading;
 
   useEffect(() => {
-    if (user) {
-      setName(user.displayName || "");
-      setBio(user.bio || "Loves hiking and photography.");
+    if (authUser) {
+      setName(authUser.displayName || "");
     }
-    // Check initial notification permission status only on client
-    if (typeof window !== 'undefined' && 'Notification' in window) {
-      const currentPermission = Notification.permission;
-      setPushEnabled(currentPermission === 'granted');
-      setPermissionDenied(currentPermission === 'denied');
-
-      // Add a listener for permission changes
-      if (navigator.permissions) {
-        navigator.permissions.query({name: 'notifications'}).then((permissionStatus) => {
-          permissionStatus.onchange = () => {
-            const newPermission = permissionStatus.state;
-            setPushEnabled(newPermission === 'granted');
-            setPermissionDenied(newPermission === 'denied');
-          };
-        });
-      }
+    if (userProfile) {
+      setBio(userProfile.bio || "");
     }
-  }, [user]);
+  }, [authUser, userProfile]);
 
   const handleSaveChanges = async () => {
-    if (!user || !auth.currentUser) {
+    if (!authUser || !auth.currentUser) {
       toast({
         variant: "destructive",
         title: "Error",
@@ -72,7 +90,7 @@ export default function SettingsPage() {
     try {
       await updateProfile(auth.currentUser, { displayName: name });
 
-      const userRef = doc(firestore, "users", user.uid);
+      const userRef = doc(firestore, "users", authUser.uid);
       updateDocumentNonBlocking(userRef, { name: name, bio: bio });
 
       toast({
@@ -92,14 +110,14 @@ export default function SettingsPage() {
   };
 
   const handleUpdateLocation = () => {
-    if (!user) return;
+    if (!authUser) return;
     setIsUpdatingLocation(true);
     if (navigator.geolocation) {
       navigator.geolocation.getCurrentPosition(
         (position) => {
           const { latitude, longitude } = position.coords;
           const newLocation = new GeoPoint(latitude, longitude);
-          const userRef = doc(firestore, "users", user.uid);
+          const userRef = doc(firestore, "users", authUser.uid);
           updateDocumentNonBlocking(userRef, {
             coordinates: newLocation,
           });
@@ -129,58 +147,8 @@ export default function SettingsPage() {
     }
   };
 
-
-  const handlePushToggle = async (checked: boolean) => {
-    if (!user || typeof window === 'undefined' || !('Notification' in window)) {
-      return;
-    }
-
-    if (checked) {
-      const token = await requestPermission(firestore, user.uid);
-      if (token) {
-        setPushEnabled(true);
-        setPermissionDenied(false);
-        toast({
-          title: "Notifications Enabled",
-          description: "You will now receive broadcast notifications from the admin.",
-        });
-      } else {
-        const currentPermission = Notification.permission;
-        setPermissionDenied(currentPermission === 'denied');
-        if (currentPermission === 'denied') {
-            toast({
-              variant: "destructive",
-              title: "Permission Denied",
-              description: "You need to grant permission in your browser settings to enable notifications.",
-            });
-        } else if (currentPermission === 'prompt') {
-           // User dismissed the prompt, do nothing to the UI
-        } else {
-           toast({
-              variant: "destructive",
-              title: "Token Error",
-              description: "Could not get a notification token. Please try again.",
-            });
-        }
-      }
-    } else {
-      // This part is for disabling. We just update the UI state.
-      // True disabling would require removing the token from Firestore.
-      setPushEnabled(false);
-    }
-  };
-  
-    const getInitials = (name?: string | null) => {
-    if (!name) return "";
-    const nameParts = name.split(" ");
-    if (nameParts.length === 1 && nameParts[0].length > 1) {
-      return nameParts[0].substring(0, 2).toUpperCase();
-    }
-    return nameParts.map((part) => part[0]).join("").toUpperCase();
-  };
-  
   const handleAvatarSave = async (imageBlob: Blob) => {
-    if (!user || !auth.currentUser) return;
+    if (!authUser || !auth.currentUser) return;
     
     setIsUploading(true);
     
@@ -189,8 +157,7 @@ export default function SettingsPage() {
 
         await updateProfile(auth.currentUser, { photoURL: downloadURL });
 
-        const userDocRef = doc(firestore, 'users', user.uid);
-        // Use non-blocking update
+        const userDocRef = doc(firestore, 'users', authUser.uid);
         updateDocumentNonBlocking(userDocRef, { profilePictureUrl: downloadURL });
 
         toast({
@@ -201,16 +168,30 @@ export default function SettingsPage() {
         setAvatarKey(Date.now());
         setIsCropperOpen(false);
 
-    } catch (error) {
+    } catch (error: any) {
         console.error("Error uploading avatar:", error);
         toast({
             variant: "destructive",
             title: "Upload Failed",
-            description: "Could not update your profile picture. Please try again."
+            description: error.message || "Could not update your profile picture. Please try again."
         });
     } finally {
         setIsUploading(false);
     }
+  };
+
+  const handleEnableNotifications = async () => {
+    if (!authUser || !firestore) {
+      toast({
+        variant: 'destructive',
+        title: 'Error',
+        description: 'Cannot enable notifications right now. Please try again later.',
+      });
+      return;
+    }
+    setIsRequestingPermission(true);
+    await requestPermission(firestore, authUser);
+    setIsRequestingPermission(false);
   };
 
 
@@ -231,12 +212,12 @@ export default function SettingsPage() {
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-6">
-            <div className="flex items-center gap-6">
+             <div className="flex items-center gap-6">
                 <div className="relative group">
                     <Avatar className="h-24 w-24">
-                        <AvatarImage key={avatarKey} src={user?.photoURL || ''} alt={user?.displayName || ''} />
+                        <AvatarImage key={avatarKey} src={authUser?.photoURL || ''} alt={authUser?.displayName || ''} />
                         <AvatarFallback className="text-3xl">
-                            {getInitials(user?.displayName)}
+                            {getInitials(authUser?.displayName)}
                         </AvatarFallback>
                     </Avatar>
                     <Button 
@@ -260,6 +241,7 @@ export default function SettingsPage() {
                     id="name"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
+                    disabled={isUserLoading}
                   />
                 </div>
             </div>
@@ -268,7 +250,7 @@ export default function SettingsPage() {
               <Input
                 id="email"
                 type="email"
-                value={user?.email || ""}
+                value={authUser?.email || ""}
                 disabled
               />
             </div>
@@ -278,6 +260,7 @@ export default function SettingsPage() {
                 id="bio"
                 value={bio}
                 onChange={(e) => setBio(e.target.value)}
+                 disabled={isUserLoading}
               />
             </div>
             <div className="flex items-center justify-between pt-2">
@@ -316,46 +299,88 @@ export default function SettingsPage() {
         </Card>
         
         <Card>
-          <CardHeader>
-            <CardTitle>Notifications</CardTitle>
-            <CardDescription>
-              Manage how you receive notifications.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <Label>Broadcast Notifications</Label>
-                <p className="text-sm text-muted-foreground">
-                  Receive broadcast messages from the admin via FCM.
-                </p>
-                 {permissionDenied && (
-                  <p className="text-xs text-destructive mt-1">
-                    Notifications are blocked. Please enable them in your browser settings.
-                  </p>
-                )}
-              </div>
-              <Switch checked={pushEnabled} onCheckedChange={handlePushToggle} disabled={permissionDenied} aria-readonly={isSaving} />
-            </div>
-            <div className="flex items-center justify-between">
-              <div>
-                <Label>PushAll Notifications</Label>
-                <p className="text-sm text-muted-foreground">
-                    Subscribe to our PushAll channel for more notification options.
-                </p>
-              </div>
-              <Button asChild variant="outline">
-                <a href="https://pushall.ru/?fs=5965" target="_blank" rel="noopener noreferrer">
-                    <Bell className="mr-2 h-4 w-4" />
-                    Subscribe
-                </a>
-              </Button>
-            </div>
-          </CardContent>
+           <CardHeader>
+                <CardTitle>Notifications</CardTitle>
+                <CardDescription>
+                    Manage how you receive notifications and check your setup status.
+                </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+                <div className="space-y-3 p-4 border rounded-md bg-muted/50">
+                    <StatusCheckItem
+                        label="Browser supports push notifications"
+                        checked={isSupported}
+                    />
+                     <StatusCheckItem
+                        label="Browser permission granted"
+                        checked={permissionGranted}
+                    />
+                    <StatusCheckItem
+                        label="Service worker is active"
+                        checked={isLoading.serviceWorker ? null : serviceWorkerActive}
+                    />
+                    <StatusCheckItem
+                        label="Notification token is saved to your profile"
+                        checked={isLoading.auth || isLoading.profile ? null : tokenInFirestore}
+                    />
+                </div>
+
+                <div className="pt-4">
+                    { isSupported && (
+                        <>
+                            {permission === 'default' && (
+                                <Button onClick={handleEnableNotifications} disabled={isRequestingPermission}>
+                                    {isRequestingPermission ? (
+                                        <>
+                                            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                                            Requesting...
+                                        </>
+                                    ) : (
+                                        <>
+                                            <Bell className="mr-2 h-4 w-4" />
+                                            Enable Notifications
+                                        </>
+                                    )}
+                                </Button>
+                            )}
+                             {permission === 'denied' && (
+                                <div className="flex items-start gap-2.5 text-sm text-destructive p-3 bg-destructive/10 border border-destructive/20 rounded-md">
+                                    <AlertCircle className="h-4 w-4 mt-0.5 shrink-0" />
+                                    <p>You have blocked notifications. Please enable them in your browser settings to receive updates.</p>
+                                </div>
+                            )}
+                             {!isLoading.auth && !isLoading.profile && !isLoading.serviceWorker && permissionGranted && !tokenInFirestore && (
+                                <div className="flex items-start gap-2.5 text-muted-foreground text-sm p-3 bg-amber-500/10 border border-amber-500/20 rounded-md">
+                                    <AlertCircle className="h-4 w-4 mt-0.5 shrink-0" />
+                                    <p>Permission is granted, but we couldn't save your notification token. Please try again.</p>
+                                    <Button onClick={handleEnableNotifications} size="sm" variant="outline" className="ml-auto" disabled={isRequestingPermission}>
+                                      {isRequestingPermission ? (
+                                          <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                                      ) : null}
+                                      Retry
+                                    </Button>
+                                </div>
+                            )}
+                             {!isLoading.auth && !isLoading.profile && !isLoading.serviceWorker && permissionGranted && tokenInFirestore && serviceWorkerActive && (
+                                <div className="flex items-center justify-between gap-4 text-green-600 p-3 bg-green-500/10 border border-green-500/20 rounded-md">
+                                    <div className="flex items-center gap-2">
+                                        <CheckCircle2 className="h-5 w-5" />
+                                        <p className="font-medium">You are all set!</p>
+                                    </div>
+                                    <Button onClick={handleEnableNotifications} size="sm" variant="ghost" className="text-green-700 hover:text-green-800 hover:bg-green-500/20" disabled={isRequestingPermission}>
+                                        {isRequestingPermission ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}
+                                        Re-sync Token
+                                    </Button>
+                                </div>
+                             )}
+                        </>
+                    )}
+                </div>
+            </CardContent>
         </Card>
 
         <div className="flex justify-end">
-            <Button onClick={handleSaveChanges} disabled={isSaving} className="bg-accent text-accent-foreground hover:bg-accent/90">
+            <Button onClick={handleSaveChanges} disabled={isSaving || isUserLoading} className="bg-accent text-accent-foreground hover:bg-accent/90">
                 {isSaving ? "Saving..." : "Save Changes"}
             </Button>
         </div>

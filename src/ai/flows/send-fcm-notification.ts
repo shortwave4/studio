@@ -1,109 +1,90 @@
-
 'use server';
-/**
- * @fileOverview A Genkit flow for sending FCM notifications.
- *
- * - sendFcmNotification - Sends a push notification to a list of FCM tokens.
- * - SendFcmNotificationInput - Input schema for the flow.
- * - SendFcmNotificationOutput - Output schema for the flow.
- */
 
-import { ai } from '@/ai/genkit';
-import { z } from 'genkit';
 import * as admin from 'firebase-admin';
+import type { SendFcmNotificationInput, SendFcmNotificationOutput } from '@/types/fcm';
 
-// Initialize Firebase Admin SDK if not already initialized
+// Initialize Firebase Admin SDK if not already initialized.
+// This check is important to prevent re-initialization in Next.js hot-reloading environments.
 if (admin.apps.length === 0) {
   try {
-    admin.initializeApp({
-      credential: admin.credential.applicationDefault(),
-    });
-  } catch (e) {
-    console.error('Firebase Admin initialization error:', e);
+    admin.initializeApp();
+  } catch (error: any) {
+    // In a serverless environment, sometimes the check is not enough, and initialization can still race.
+    // We can safely ignore the "already exists" error.
+    if (!/already exists/u.test(error.message)) {
+      console.error('Firebase admin initialization error:', error.stack);
+    }
   }
 }
 
-export const SendFcmNotificationInputSchema = z.object({
-  tokens: z.array(z.string()).describe('A list of FCM registration tokens.'),
-  title: z.string().describe('The title of the notification.'),
-  body: z.string().describe('The body content of the notification.'),
-  icon: z.string().optional().describe('URL to an icon for the notification.'),
-  image: z.string().optional().describe('URL to an image for the notification.'),
-});
-export type SendFcmNotificationInput = z.infer<typeof SendFcmNotificationInputSchema>;
+/**
+ * A server action to send broadcast push notifications to a list of FCM tokens.
+ * This is designed to be called from the admin panel.
+ * @param {SendFcmNotificationInput} input - The notification details.
+ * @returns {Promise<SendFcmNotificationOutput>} - The result of the send operation.
+ */
+export async function sendFcmNotification(input: SendFcmNotificationInput): Promise<SendFcmNotificationOutput> {
+  const { tokens, title, body, url, image } = input;
 
-export const SendFcmNotificationOutputSchema = z.object({
-  successCount: z.number().describe('Number of successfully sent messages.'),
-  failureCount: z.number().describe('Number of failed messages.'),
-});
-export type SendFcmNotificationOutput = z.infer<typeof SendFcmNotificationOutputSchema>;
-
-
-const sendFcmTool = ai.defineTool(
-    {
-      name: 'sendFcmTool',
-      description: 'Sends a Firebase Cloud Messaging (FCM) notification to a list of device tokens.',
-      inputSchema: SendFcmNotificationInputSchema,
-      outputSchema: SendFcmNotificationOutputSchema,
-    },
-    async (input) => {
-        if (admin.apps.length === 0) {
-            throw new Error('Firebase Admin SDK not initialized.');
-        }
-
-        const { tokens, title, body, icon, image } = input;
-
-        if (!tokens || tokens.length === 0) {
-            throw new Error('No FCM tokens provided. Cannot send notification.');
-        }
-
-        const message: admin.messaging.MulticastMessage = {
-            tokens,
-            notification: {
-                title,
-                body,
-            },
-            webpush: {
-                notification: {
-                    icon: icon,
-                    image: image,
-                }
-            }
-        };
-
-        try {
-            const response = await admin.messaging().sendEachForMulticast(message);
-            console.log('Successfully sent message:', response);
-            return {
-                successCount: response.successCount,
-                failureCount: response.failureCount,
-            };
-        } catch (error) {
-            console.error('Error sending message:', error);
-            // We need to determine how many failed based on the tokens list length.
-            return { successCount: 0, failureCount: tokens.length };
-        }
-    }
-);
-
-
-const sendFcmNotificationFlow = ai.defineFlow(
-  {
-    name: 'sendFcmNotificationFlow',
-    inputSchema: SendFcmNotificationInputSchema,
-    outputSchema: SendFcmNotificationOutputSchema,
-  },
-  async (input) => {
-    // This flow directly uses the tool.
-    // In a more complex scenario, you could add more logic here,
-    // like fetching tokens from a DB before calling the tool.
-    return await sendFcmTool(input);
+  if (!tokens || tokens.length === 0) {
+    return { successCount: 0, failureCount: 0, invalidTokens: [] };
   }
-);
 
+  const uniqueTokens = [...new Set(tokens)];
 
-export async function sendFcmNotification(
-    input: SendFcmNotificationInput
-  ): Promise<SendFcmNotificationOutput> {
-    return sendFcmNotificationFlow(input);
+  // ** CHANGE: Use a data-only payload to ensure the service worker always handles the message. **
+  const message: admin.messaging.MulticastMessage = {
+    tokens: uniqueTokens,
+    data: {
+      title,
+      body,
+      image: image || '',
+      url: url || '/',
+    },
+    webpush: {
+      headers: {
+        Urgency: 'high',
+      },
+    },
+    apns: {
+      payload: {
+        aps: {
+          'content-available': 1,
+        },
+      },
+    },
+    android: {
+      priority: 'high',
+    },
+  };
+
+  try {
+    const multicastResponse = await admin.messaging().sendEachForMulticast(message);
+
+    const invalidTokens: string[] = [];
+    if (multicastResponse.failureCount > 0) {
+      multicastResponse.responses.forEach((resp, idx) => {
+        if (!resp.success) {
+          const errorCode = resp.error?.code;
+          if (
+            errorCode === 'messaging/registration-token-not-registered' ||
+            errorCode === 'messaging/invalid-registration-token'
+          ) {
+            invalidTokens.push(uniqueTokens[idx]);
+          }
+        }
+      });
+    }
+    
+    console.log(`[FCM Broadcast] Sent notifications. Success: ${multicastResponse.successCount}, Failure: ${multicastResponse.failureCount}.`);
+
+    return {
+      successCount: multicastResponse.successCount,
+      failureCount: multicastResponse.failureCount,
+      invalidTokens,
+    };
+  } catch (error) {
+    console.error('Error sending FCM broadcast:', error);
+    throw new Error('An internal error occurred while sending notifications.');
+  }
 }
